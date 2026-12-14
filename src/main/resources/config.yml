@@ -1,0 +1,4 @@
+# absoluter Pfad in deinen Repo-Checkout, z.B. /home/ali/alintras.github.io/mc-rare.json
+output: plugins/RareLog/mc-rare.json
+keep: 50
+broadcast: true
