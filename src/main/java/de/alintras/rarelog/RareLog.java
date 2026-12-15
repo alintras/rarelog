@@ -1,6 +1,9 @@
 package de.alintras.rarelog;
 
 import com.google.gson.*;
+import net.md_5.bungee.api.chat.BaseComponent;
+import net.md_5.bungee.api.chat.HoverEvent;
+import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.*;
 import org.bukkit.block.CreatureSpawner;
 import org.bukkit.enchantments.Enchantment;
@@ -60,7 +63,8 @@ public class RareLog extends JavaPlugin implements Listener {
         stats.set(key, rare ? 0 : casts);
         if (!rare) return;
         saveStats();
-        log(p.getName(), "caught " + describe(it) + with(p.getItemInHand()) + " after " + casts + (casts == 1 ? " catch" : " catches"));
+        log(p.getName(), text("caught "), item(it), with(p.getItemInHand()),
+                text(" after " + casts + (casts == 1 ? " catch" : " catches")));
     }
 
     // ---- Verzaubern ----
@@ -70,10 +74,10 @@ public class RareLog extends JavaPlugin implements Listener {
         boolean high = false;
         for (int lvl : e.getEnchantsToAdd().values()) if (lvl >= 4) high = true;
         if (!book && !high) return;
-        String what = an(pretty(e.getItem().getType()));
-        String name = e.getItem().hasItemMeta() && e.getItem().getItemMeta().hasDisplayName()
-                ? " \"" + ChatColor.stripColor(e.getItem().getItemMeta().getDisplayName()) + "\"" : "";
-        log(e.getEnchanter().getName(), "enchanted " + what + name + " (" + list(e.getEnchantsToAdd()) + ")");
+        // Item hat die Enchants im Event noch nicht: Kopie fuer den Tooltip bauen
+        ItemStack result = e.getItem().clone();
+        if (book) result.setType(Material.ENCHANTED_BOOK);
+        log(e.getEnchanter().getName(), text("enchanted "), item(result, e.getEnchantsToAdd()));
     }
 
     // ---- Kills & Drops ----
@@ -86,19 +90,16 @@ public class RareLog extends JavaPlugin implements Listener {
         boolean elder = dead instanceof Guardian && ((Guardian) dead).isElder();
         if (elder) mob = "elder guardian";
         if (k != null && (elder || dead instanceof Wither || dead instanceof EnderDragon)) {
-            log(k.getName(), "slew the " + mob + with(k.getItemInHand()));
+            log(k.getName(), text("slew the " + mob), with(k.getItemInHand()));
         }
         for (ItemStack it : e.getDrops()) {
             Material m = it.getType();
             if (m.isRecord()) {
                 // Creeper wird vom Skelett erschossen -> kein Spieler-Killer
-                log(k != null ? k.getName() : an(mob), (k != null ? "got " : "dropped ") + disc(m)
-                        + (k != null ? " from " + an(mob) + with(k.getItemInHand()) : ""));
+                if (k == null) log(an(mob), text("dropped "), item(it));
+                else log(k.getName(), text("got "), item(it), text(" from " + an(mob)), with(k.getItemInHand()));
             } else if (k != null && (m == Material.SKULL_ITEM || !enchants(it).isEmpty())) {
-                String what = m == Material.SKULL_ITEM
-                        ? (it.getDurability() == 1 ? "a wither skull" : "a mob head")
-                        : describe(it);
-                log(k.getName(), "got " + what + " from " + an(mob) + with(k.getItemInHand()));
+                log(k.getName(), text("got "), item(it), text(" from " + an(mob)), with(k.getItemInHand()));
             }
         }
     }
@@ -107,7 +108,7 @@ public class RareLog extends JavaPlugin implements Listener {
     public void onPvp(PlayerDeathEvent e) {
         Player dead = e.getEntity(), k = dead.getKiller();
         if (k == null || k.equals(dead)) return;
-        log(k.getName(), "took down " + dead.getName() + with(k.getItemInHand()));
+        log(k.getName(), text("took down " + dead.getName()), with(k.getItemInHand()));
     }
 
     // ---- "Strukturen": Spawner geknackt ----
@@ -115,8 +116,8 @@ public class RareLog extends JavaPlugin implements Listener {
     public void onBreak(BlockBreakEvent e) {
         if (e.getBlock().getType() != Material.MOB_SPAWNER) return;
         CreatureSpawner s = (CreatureSpawner) e.getBlock().getState();
-        log(e.getPlayer().getName(), "cracked " + an(pretty(s.getSpawnedType().name()) + " spawner")
-                + with(e.getPlayer().getItemInHand()));
+        log(e.getPlayer().getName(), text("cracked " + an(pretty(s.getSpawnedType().name()) + " spawner")),
+                with(e.getPlayer().getItemInHand()));
     }
 
     // ---- Achievements ----
@@ -128,7 +129,12 @@ public class RareLog extends JavaPlugin implements Listener {
         // 1.8 feuert das Event teils mehrfach bzw. ohne erfuellten Vorgaenger
         if (p.hasAchievement(a) || (a.hasParent() && !p.hasAchievement(a.getParent()))) return;
         String title = TITLES.get(a.name());
-        log(p.getName(), "earned [" + (title != null ? title : pretty(a.name())) + "]");
+        if (title == null) title = titleCase(a.name());
+        Part part = new Part("[" + title + "]", ChatColor.GREEN);
+        part.hover.add(new Part(title, ChatColor.GREEN));
+        String desc = DESCRIPTIONS.get(a.name());
+        if (desc != null) part.hover.add(new Part(desc, ChatColor.GRAY));
+        log(p.getName(), text("earned "), part);
     }
 
     private static final Map<String, String> TITLES = new HashMap<>();
@@ -145,22 +151,49 @@ public class RareLog extends JavaPlugin implements Listener {
         for (String s : t) { String[] kv = s.split("=", 2); TITLES.put(kv[0], kv[1]); }
     }
 
+    private static final Map<String, String> DESCRIPTIONS = new HashMap<>();
+    static {
+        DESCRIPTIONS.put("OPEN_INVENTORY", "Press 'E' to open your inventory");
+        DESCRIPTIONS.put("MINE_WOOD", "Attack a tree until a block of wood pops out");
+        DESCRIPTIONS.put("BUILD_WORKBENCH", "Craft a workbench with four blocks of planks");
+        DESCRIPTIONS.put("BUILD_PICKAXE", "Use planks and sticks to make a pickaxe");
+        DESCRIPTIONS.put("BUILD_FURNACE", "Construct a furnace out of eight stone blocks");
+        DESCRIPTIONS.put("ACQUIRE_IRON", "Smelt an iron ingot");
+        DESCRIPTIONS.put("BUILD_HOE", "Use planks and sticks to make a hoe");
+        DESCRIPTIONS.put("MAKE_BREAD", "Turn wheat into bread");
+        DESCRIPTIONS.put("BAKE_CAKE", "Wheat, sugar, milk and eggs!");
+        DESCRIPTIONS.put("BUILD_BETTER_PICKAXE", "Construct a better pickaxe");
+        DESCRIPTIONS.put("COOK_FISH", "Catch and cook fish!");
+        DESCRIPTIONS.put("ON_A_RAIL", "Travel by minecart at least 1 km from where you started");
+        DESCRIPTIONS.put("BUILD_SWORD", "Use planks and sticks to make a sword");
+        DESCRIPTIONS.put("KILL_ENEMY", "Attack and destroy a monster");
+        DESCRIPTIONS.put("KILL_COW", "Harvest some leather");
+        DESCRIPTIONS.put("FLY_PIG", "Fly a pig off a cliff");
+        DESCRIPTIONS.put("SNIPE_SKELETON", "Kill a skeleton with an arrow from more than 50 meters");
+        DESCRIPTIONS.put("GET_DIAMONDS", "Acquire diamonds with your iron tools");
+        DESCRIPTIONS.put("NETHER_PORTAL", "Build a portal to the Nether");
+        DESCRIPTIONS.put("GHAST_RETURN", "Destroy a Ghast with a fireball");
+        DESCRIPTIONS.put("GET_BLAZE_ROD", "Relieve a Blaze of its rod");
+        DESCRIPTIONS.put("BREW_POTION", "Brew a potion");
+        DESCRIPTIONS.put("END_PORTAL", "Locate the End");
+        DESCRIPTIONS.put("THE_END", "Defeat the Ender Dragon");
+        DESCRIPTIONS.put("ENCHANTMENTS", "Construct an Enchantment table");
+        DESCRIPTIONS.put("OVERKILL", "Deal nine hearts of damage in a single hit");
+        DESCRIPTIONS.put("BOOKCASE", "Build some bookshelves to improve your enchantment table");
+        DESCRIPTIONS.put("EXPLORE_ALL_BIOMES", "Discover all biomes");
+        DESCRIPTIONS.put("SPAWN_WITHER", "Spawn the Wither");
+        DESCRIPTIONS.put("KILL_WITHER", "Kill the Wither");
+        DESCRIPTIONS.put("FULL_BEACON", "Create a full beacon");
+        DESCRIPTIONS.put("BREED_COW", "Breed two cows with wheat");
+        DESCRIPTIONS.put("DIAMONDS_TO_YOU", "Throw diamonds at another player");
+        DESCRIPTIONS.put("OVERPOWERED", "Build a Notch apple");
+    }
+
     // ---- Text ----
     private static Map<Enchantment, Integer> enchants(ItemStack it) {
         ItemMeta meta = it.getItemMeta();
         if (meta instanceof EnchantmentStorageMeta) return ((EnchantmentStorageMeta) meta).getStoredEnchants();
         return it.getEnchantments();
-    }
-
-    @SuppressWarnings("deprecation")
-    private static String list(Map<Enchantment, Integer> map) {
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<Enchantment, Integer> en : map.entrySet()) {
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(enchantName(en.getKey().getName()));
-            if (en.getKey().getMaxLevel() > 1) sb.append(' ').append(en.getValue());
-        }
-        return sb.toString();
     }
 
     private static String enchantName(String n) {
@@ -193,37 +226,138 @@ public class RareLog extends JavaPlugin implements Listener {
         return ("aeiou".indexOf(s.charAt(0)) >= 0 ? "an " : "a ") + s;
     }
 
-    private static String disc(Material m) {
-        String n = m.name();
-        if (n.equals("GOLD_RECORD")) return "music disc 13";
-        if (n.equals("GREEN_RECORD")) return "music disc cat";
-        String[] t = {"blocks", "chirp", "far", "mall", "mellohi", "stal", "strad", "ward", "11", "wait"};
-        return "music disc " + t[Integer.parseInt(n.substring("RECORD_".length())) - 3];
-    }
+    private static final String[] DISCS = {"blocks", "chirp", "far", "mall", "mellohi", "stal", "strad", "ward", "11", "wait"};
+    private static final String[] SKULLS = {"Skeleton Skull", "Wither Skeleton Skull", "Zombie Head", "Head", "Creeper Head"};
+    private static final String[] ROMAN = {"0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"};
 
     private static String pretty(Material m) { return pretty(m.name()); }
     private static String pretty(String s) { return s.toLowerCase(Locale.ROOT).replace('_', ' '); }
 
-    private static String describe(ItemStack it) {
-        Map<Enchantment, Integer> en = enchants(it);
-        String base = pretty(it.getType());
-        return en.isEmpty() ? base : base + " (" + list(en) + ")";
+    private static String titleCase(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (String w : pretty(s).split(" ")) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+        }
+        return sb.toString();
     }
 
-    private static String with(ItemStack tool) {
-        if (tool == null || !tool.hasItemMeta() || !tool.getItemMeta().hasDisplayName()) return "";
-        return " with \"" + ChatColor.stripColor(tool.getItemMeta().getDisplayName()) + "\"";
+    private static String baseName(ItemStack it) {
+        Material m = it.getType();
+        if (m.isRecord()) return "Music Disc";
+        if (m == Material.SKULL_ITEM) return SKULLS[Math.max(0, Math.min(it.getDurability(), 4))];
+        return titleCase(m.name()).replaceFirst("^Wood ", "Wooden ").replaceFirst("^Gold ", "Golden ");
+    }
+
+    /** Ein Stueck Nachricht: Text, Farbe, optional Tooltip-Zeilen. */
+    private static class Part {
+        final String text;
+        final ChatColor color;
+        boolean italic;
+        boolean tool; // " with " davor setzen
+        final List<Part> hover = new ArrayList<>();
+        Part(String text, ChatColor color) { this.text = text; this.color = color; }
+    }
+
+    private static Part text(String s) { return new Part(s, ChatColor.GRAY); }
+
+    private static Part item(ItemStack it) { return item(it, enchants(it)); }
+
+    private static Part item(ItemStack it, Map<Enchantment, Integer> ench) {
+        ItemMeta meta = it.getItemMeta();
+        boolean named = meta != null && meta.hasDisplayName();
+        String name = named ? ChatColor.stripColor(meta.getDisplayName()) : baseName(it);
+        Material m = it.getType();
+        ChatColor color = m.isRecord() ? ChatColor.AQUA
+                : m == Material.ENCHANTED_BOOK ? ChatColor.YELLOW
+                : !ench.isEmpty() ? ChatColor.AQUA : ChatColor.WHITE;
+
+        Part part = new Part("[" + name + "]", color);
+        part.italic = named;
+        Part title = new Part(name, color);
+        title.italic = named;
+        part.hover.add(title);
+        if (m.isRecord()) {
+            String n = m.name();
+            String disc = n.equals("GOLD_RECORD") ? "13" : n.equals("GREEN_RECORD") ? "cat"
+                    : DISCS[Integer.parseInt(n.substring("RECORD_".length())) - 3];
+            part.hover.add(new Part("C418 - " + disc, ChatColor.GRAY));
+        }
+        for (Map.Entry<Enchantment, Integer> en : ench.entrySet()) {
+            int lvl = en.getValue();
+            String line = titleCase(enchantName(en.getKey().getName()));
+            if (en.getKey().getMaxLevel() > 1) line += " " + (lvl >= 0 && lvl <= 10 ? ROMAN[lvl] : String.valueOf(lvl));
+            part.hover.add(new Part(line, ChatColor.GRAY));
+        }
+        if (meta != null && meta.hasLore()) {
+            for (String l : meta.getLore()) {
+                Part lore = new Part(ChatColor.stripColor(l), ChatColor.DARK_PURPLE);
+                lore.italic = true;
+                part.hover.add(lore);
+            }
+        }
+        return part;
+    }
+
+    /** " with [Name]" fuer benannte Werkzeuge, sonst null. */
+    private static Part with(ItemStack tool) {
+        if (tool == null || !tool.hasItemMeta() || !tool.getItemMeta().hasDisplayName()) return null;
+        Part part = item(tool);
+        part.tool = true;
+        return part;
+    }
+
+    private static TextComponent component(Part p) {
+        TextComponent c = new TextComponent(p.text);
+        c.setColor(net.md_5.bungee.api.ChatColor.getByChar(p.color.getChar()));
+        c.setItalic(p.italic);
+        if (!p.hover.isEmpty()) {
+            List<BaseComponent> lines = new ArrayList<>();
+            for (Part line : p.hover) {
+                if (!lines.isEmpty()) lines.add(new TextComponent("\n"));
+                lines.add(component(line));
+            }
+            c.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, lines.toArray(new BaseComponent[0])));
+        }
+        return c;
+    }
+
+    private static JsonObject json(Part p) {
+        JsonObject o = new JsonObject();
+        o.addProperty("t", p.text);
+        o.addProperty("c", p.color.name());
+        if (p.italic) o.addProperty("i", true);
+        if (!p.hover.isEmpty()) {
+            JsonArray h = new JsonArray();
+            for (Part line : p.hover) h.add(json(line));
+            o.add("h", h);
+        }
+        return o;
     }
 
     // ---- Ausgabe ----
-    private void log(String who, String text) {
+    private void log(String who, Part... message) {
+        List<Part> parts = new ArrayList<>();
+        for (Part p : message) {
+            if (p == null) continue;
+            if (p.tool) parts.add(text(" with "));
+            parts.add(p);
+        }
+        StringBuilder plain = new StringBuilder();
+        JsonArray partsJson = new JsonArray();
+        for (Part p : parts) {
+            plain.append(p.text);
+            partsJson.add(json(p));
+        }
+
         Date now = new Date();
         JsonObject o = new JsonObject();
         o.addProperty("ts", now.getTime());
         o.addProperty("time", new SimpleDateFormat("HH:mm").format(now));
         o.addProperty("type", "rare");
         o.addProperty("player", who);
-        o.addProperty("text", text);
+        o.addProperty("text", plain.toString());
+        o.add("parts", partsJson);
         events.add(o);
         Calendar midnight = Calendar.getInstance();
         midnight.set(Calendar.HOUR_OF_DAY, 0);
@@ -240,7 +374,13 @@ public class RareLog extends JavaPlugin implements Listener {
         events = trimmed;
 
         if (getConfig().getBoolean("broadcast", true)) {
-            Bukkit.broadcastMessage(ChatColor.GOLD + "* " + who + " " + text);
+            List<BaseComponent> line = new ArrayList<>();
+            line.add(component(new Part("* ", ChatColor.GOLD)));
+            line.add(component(new Part(who + " ", ChatColor.WHITE)));
+            for (Part p : parts) line.add(component(p));
+            BaseComponent[] msg = line.toArray(new BaseComponent[0]);
+            for (Player pl : Bukkit.getOnlinePlayers()) pl.spigot().sendMessage(msg);
+            getLogger().info(who + " " + plain);
         }
 
         JsonObject root = new JsonObject();
