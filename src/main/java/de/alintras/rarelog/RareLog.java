@@ -5,9 +5,7 @@ import net.md_5.bungee.api.chat.BaseComponent;
 import net.md_5.bungee.api.chat.HoverEvent;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.*;
-import org.bukkit.block.Chest;
 import org.bukkit.block.CreatureSpawner;
-import org.bukkit.block.DoubleChest;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
@@ -15,11 +13,8 @@ import org.bukkit.event.*;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.enchantment.EnchantItemEvent;
 import org.bukkit.event.entity.*;
-import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.EntityEquipment;
-import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.EnchantmentStorageMeta;
 import org.bukkit.inventory.meta.FireworkMeta;
@@ -39,7 +34,6 @@ public class RareLog extends JavaPlugin implements Listener {
     private JsonArray events = new JsonArray();
     private File statsFile;
     private YamlConfiguration stats; // Casts seit letztem Hit pro Spieler
-    private final Set<String> checkedChests = new HashSet<>();
 
     @Override
     public void onEnable() {
@@ -103,64 +97,6 @@ public class RareLog extends JavaPlugin implements Listener {
                 text("enchanted "), item(result, e.getEnchantsToAdd()));
     }
 
-    // ---- Seltener Kisten-Loot ----
-    /*
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onChestOpen(InventoryOpenEvent e) {
-        if (!(e.getPlayer() instanceof Player)) return;
-        Inventory inv = e.getInventory();
-        InventoryHolder holder = inv.getHolder();
-        Location chestLoc = null;
-
-        if (holder instanceof Chest) {
-            chestLoc = ((Chest) holder).getLocation();
-        } else if (holder instanceof DoubleChest) {
-            chestLoc = ((DoubleChest) holder).getLocation();
-        }
-        if (chestLoc == null || chestLoc.getWorld() == null) return;
-
-        String locKey = chestLoc.getWorld().getName() + ":" + chestLoc.getBlockX() + ":" + chestLoc.getBlockY() + ":" + chestLoc.getBlockZ();
-        if (!checkedChests.add(locKey)) return;
-
-        Player p = (Player) e.getPlayer();
-        List<ItemStack> rareLoot = new ArrayList<>();
-        int tier = 1;
-
-        for (ItemStack it : inv.getContents()) {
-            if (it == null || it.getType() == Material.AIR) continue;
-            Material m = it.getType();
-            boolean isNotchApple = m == Material.GOLDEN_APPLE && it.getDurability() == 1;
-            boolean isEnchantedBook = m == Material.ENCHANTED_BOOK;
-            boolean isTreasure = m == Material.SADDLE || m == Material.NAME_TAG
-                    || m.name().endsWith("_BARDING") || m == Material.DIAMOND || m == Material.EMERALD;
-            boolean isEnchantedGear = !enchants(it).isEmpty();
-
-            if (isNotchApple || isEnchantedBook || isTreasure || isEnchantedGear) {
-                rareLoot.add(it.clone());
-                if (isNotchApple || isEnchantedBook) tier = Math.max(tier, 2);
-            }
-        }
-
-        if (rareLoot.isEmpty()) return;
-
-        // Bis zu 2 Highlight-Items direkt anzeigen, weitere im Text erwähnen
-        ItemStack first = rareLoot.get(0);
-        if (rareLoot.size() == 1) {
-            log(p.getName(), chestLoc, tier, text("found "), item(first), text(" in a chest"));
-        } else {
-            ItemStack second = rareLoot.get(1);
-            int extra = rareLoot.size() - 2;
-            if (extra > 0) {
-                log(p.getName(), chestLoc, tier, text("found "), item(first), text(", "), item(second),
-                        text(" and " + extra + " more rare item" + (extra == 1 ? "" : "s") + " in a chest"));
-            } else {
-                log(p.getName(), chestLoc, tier, text("found "), item(first), text(" and "), item(second),
-                        text(" in a chest"));
-            }
-        }
-    }
-    */
-
     // ---- Kills & Drops ----
     @EventHandler(priority = EventPriority.MONITOR)
     public void onDeath(EntityDeathEvent e) {
@@ -199,7 +135,7 @@ public class RareLog extends JavaPlugin implements Listener {
         log(k.getName(), null, 0, text("took down " + dead.getName()), with(k.getItemInHand()));
     }
 
-    // ----  Spawner zerstört ----
+    // ---- Spawner zerstört ----
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
         if (e.getBlock().getType() != Material.MOB_SPAWNER) return;
@@ -212,14 +148,13 @@ public class RareLog extends JavaPlugin implements Listener {
     // ---- Seltene Mobs (Spawn) ----
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onMobSpawn(CreatureSpawnEvent e) {
-        // Nur natuerliche / Spawner-Spawns, keine Befehle oder Eier
         CreatureSpawnEvent.SpawnReason r = e.getSpawnReason();
         if (r == CreatureSpawnEvent.SpawnReason.SPAWNER_EGG
                 || r == CreatureSpawnEvent.SpawnReason.CUSTOM) {
             return;
         }
 
-LivingEntity ent = e.getEntity();
+        LivingEntity ent = e.getEntity();
         Location loc = ent.getLocation();
         String who = nearestPlayer(loc, 96, "someone");
 
@@ -283,7 +218,7 @@ LivingEntity ent = e.getEntity();
         return it != null && it.getType() == m;
     }
 
-/** Findet den nächstgelegenen Spieler in derselben Welt innerhalb von maxDist Blöcken */
+    /** Findet den nächstgelegenen Spieler in derselben Welt innerhalb von maxDist Blöcken */
     private static String nearestPlayer(Location loc, double maxDist, String fallback) {
         if (loc == null || loc.getWorld() == null) return fallback;
         double maxSq = maxDist * maxDist;
