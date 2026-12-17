@@ -5,36 +5,57 @@ import net.md_5.bungee.api.chat.BaseComponent;
 import net.md_5.bungee.api.chat.HoverEvent;
 import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.*;
+import org.bukkit.block.Chest;
 import org.bukkit.block.CreatureSpawner;
+import org.bukkit.block.DoubleChest;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
 import org.bukkit.event.*;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.enchantment.EnchantItemEvent;
 import org.bukkit.event.entity.*;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.*;
-import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.EnchantmentStorageMeta;
+import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.util.Vector;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class RareLog extends JavaPlugin implements Listener {
     private JsonArray events = new JsonArray();
     private File statsFile;
-    private YamlConfiguration stats; // Casts seit letztem Schatz pro Spieler
+    private YamlConfiguration stats; // Casts seit letztem Hit pro Spieler
+    private final Set<String> checkedChests = new HashSet<>();
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        getConfig().addDefault("output", "plugins/RareLog/mc-rare.json");
+        getConfig().addDefault("keep", 50);
+        getConfig().addDefault("broadcast", true);
+        getConfig().addDefault("effects.enabled", true);
+        getConfig().addDefault("effects.sound", true);
+        getConfig().addDefault("effects.fireworks", true);
+        getConfig().options().copyDefaults(true);
+        saveConfig();
+
         statsFile = new File(getDataFolder(), "stats.yml");
         stats = YamlConfiguration.loadConfiguration(statsFile);
+
         File out = new File(getConfig().getString("output"));
         if (out.exists()) {
             try (Reader r = new InputStreamReader(new FileInputStream(out), StandardCharsets.UTF_8)) {
@@ -47,7 +68,9 @@ public class RareLog extends JavaPlugin implements Listener {
     }
 
     @Override
-    public void onDisable() { saveStats(); }
+    public void onDisable() {
+        saveStats();
+    }
 
     // ---- Angeln ----
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -63,7 +86,7 @@ public class RareLog extends JavaPlugin implements Listener {
         stats.set(key, rare ? 0 : casts);
         if (!rare) return;
         saveStats();
-        log(p.getName(), text("caught "), item(it), with(p.getItemInHand()),
+        log(p.getName(), p.getLocation(), 2, text("caught "), item(it), with(p.getItemInHand()),
                 text(" after " + casts + (casts == 1 ? " catch" : " catches")));
     }
 
@@ -74,10 +97,66 @@ public class RareLog extends JavaPlugin implements Listener {
         boolean high = false;
         for (int lvl : e.getEnchantsToAdd().values()) if (lvl >= 4) high = true;
         if (!book && !high) return;
-        // Item hat die Enchants im Event noch nicht: Kopie fuer den Tooltip bauen
         ItemStack result = e.getItem().clone();
         if (book) result.setType(Material.ENCHANTED_BOOK);
-        log(e.getEnchanter().getName(), text("enchanted "), item(result, e.getEnchantsToAdd()));
+        log(e.getEnchanter().getName(), e.getEnchanter().getLocation(), 1,
+                text("enchanted "), item(result, e.getEnchantsToAdd()));
+    }
+
+    // ---- Seltener Kisten-Loot ----
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onChestOpen(InventoryOpenEvent e) {
+        if (!(e.getPlayer() instanceof Player)) return;
+        Inventory inv = e.getInventory();
+        InventoryHolder holder = inv.getHolder();
+        Location chestLoc = null;
+
+        if (holder instanceof Chest) {
+            chestLoc = ((Chest) holder).getLocation();
+        } else if (holder instanceof DoubleChest) {
+            chestLoc = ((DoubleChest) holder).getLocation();
+        }
+        if (chestLoc == null || chestLoc.getWorld() == null) return;
+
+        String locKey = chestLoc.getWorld().getName() + ":" + chestLoc.getBlockX() + ":" + chestLoc.getBlockY() + ":" + chestLoc.getBlockZ();
+        if (!checkedChests.add(locKey)) return;
+
+        Player p = (Player) e.getPlayer();
+        List<ItemStack> rareLoot = new ArrayList<>();
+        int tier = 1;
+
+        for (ItemStack it : inv.getContents()) {
+            if (it == null || it.getType() == Material.AIR) continue;
+            Material m = it.getType();
+            boolean isNotchApple = m == Material.GOLDEN_APPLE && it.getDurability() == 1;
+            boolean isEnchantedBook = m == Material.ENCHANTED_BOOK;
+            boolean isTreasure = m == Material.SADDLE || m == Material.NAME_TAG
+                    || m.name().endsWith("_BARDING") || m == Material.DIAMOND || m == Material.EMERALD;
+            boolean isEnchantedGear = !enchants(it).isEmpty();
+
+            if (isNotchApple || isEnchantedBook || isTreasure || isEnchantedGear) {
+                rareLoot.add(it.clone());
+                if (isNotchApple || isEnchantedBook) tier = Math.max(tier, 2);
+            }
+        }
+
+        if (rareLoot.isEmpty()) return;
+
+        // Bis zu 2 Highlight-Items direkt anzeigen, weitere im Text erwähnen
+        ItemStack first = rareLoot.get(0);
+        if (rareLoot.size() == 1) {
+            log(p.getName(), chestLoc, tier, text("found "), item(first), text(" in a chest"));
+        } else {
+            ItemStack second = rareLoot.get(1);
+            int extra = rareLoot.size() - 2;
+            if (extra > 0) {
+                log(p.getName(), chestLoc, tier, text("found "), item(first), text(", "), item(second),
+                        text(" and " + extra + " more rare item" + (extra == 1 ? "" : "s") + " in a chest"));
+            } else {
+                log(p.getName(), chestLoc, tier, text("found "), item(first), text(" and "), item(second),
+                        text(" in a chest"));
+            }
+        }
     }
 
     // ---- Kills & Drops ----
@@ -89,17 +168,24 @@ public class RareLog extends JavaPlugin implements Listener {
         String mob = pretty(dead.getType().name());
         boolean elder = dead instanceof Guardian && ((Guardian) dead).isElder();
         if (elder) mob = "elder guardian";
+
         if (k != null && (elder || dead instanceof Wither || dead instanceof EnderDragon)) {
-            log(k.getName(), text("slew the " + mob), with(k.getItemInHand()));
+            log(k.getName(), k.getLocation(), 3, text("slew the " + mob), with(k.getItemInHand()));
         }
+
         for (ItemStack it : e.getDrops()) {
             Material m = it.getType();
             if (m.isRecord()) {
-                // Creeper wird vom Skelett erschossen -> kein Spieler-Killer
-                if (k == null) log(an(mob), text("dropped "), item(it));
-                else log(k.getName(), text("got "), item(it), text(" from " + an(mob)), with(k.getItemInHand()));
+                if (k == null) {
+                    log(an(mob), dead.getLocation(), 2, text("dropped "), item(it));
+                } else {
+                    log(k.getName(), k.getLocation(), 2, text("got "), item(it),
+                            text(" from " + an(mob)), with(k.getItemInHand()));
+                }
             } else if (k != null && (m == Material.SKULL_ITEM || !enchants(it).isEmpty())) {
-                log(k.getName(), text("got "), item(it), text(" from " + an(mob)), with(k.getItemInHand()));
+                int dropTier = (m == Material.SKULL_ITEM && it.getDurability() == 1) ? 2 : 1;
+                log(k.getName(), k.getLocation(), dropTier, text("got "), item(it),
+                        text(" from " + an(mob)), with(k.getItemInHand()));
             }
         }
     }
@@ -108,16 +194,107 @@ public class RareLog extends JavaPlugin implements Listener {
     public void onPvp(PlayerDeathEvent e) {
         Player dead = e.getEntity(), k = dead.getKiller();
         if (k == null || k.equals(dead)) return;
-        log(k.getName(), text("took down " + dead.getName()), with(k.getItemInHand()));
+        log(k.getName(), null, 0, text("took down " + dead.getName()), with(k.getItemInHand()));
     }
 
-    // ---- "Strukturen": Spawner geknackt ----
+    // ----  Spawner zerstört ----
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
         if (e.getBlock().getType() != Material.MOB_SPAWNER) return;
         CreatureSpawner s = (CreatureSpawner) e.getBlock().getState();
-        log(e.getPlayer().getName(), text("cracked " + an(pretty(s.getSpawnedType().name()) + " spawner")),
+        log(e.getPlayer().getName(), e.getPlayer().getLocation(), 1,
+                text("cracked " + an(pretty(s.getSpawnedType().name()) + " spawner")),
                 with(e.getPlayer().getItemInHand()));
+    }
+
+    // ---- Seltene Mobs (Spawn) ----
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMobSpawn(CreatureSpawnEvent e) {
+        // Nur natuerliche / Spawner-Spawns, keine Befehle oder Eier
+        CreatureSpawnEvent.SpawnReason r = e.getSpawnReason();
+        if (r == CreatureSpawnEvent.SpawnReason.SPAWNER_EGG
+                || r == CreatureSpawnEvent.SpawnReason.CUSTOM) {
+            return;
+        }
+
+LivingEntity ent = e.getEntity();
+        Location loc = ent.getLocation();
+        String who = nearestPlayer(loc, 96, "someone");
+
+        // 1. Pinkes Schaf
+        if (ent instanceof Sheep && ((Sheep) ent).getColor() == DyeColor.PINK) {
+            log(who, loc, 2, text("spotted a "), new Part("pink sheep", ChatColor.LIGHT_PURPLE));
+            return;
+        }
+
+        // 2. Skelettpferd / Zombiepferd
+        if (ent instanceof Horse) {
+            Horse.Variant v = ((Horse) ent).getVariant();
+            if (v == Horse.Variant.SKELETON_HORSE || v == Horse.Variant.UNDEAD_HORSE) {
+                String name = v == Horse.Variant.SKELETON_HORSE ? "skeleton horse" : "zombie horse";
+                log(who, loc, 2, text("discovered " + an(name)));
+                return;
+            }
+        }
+
+        // 3. Chicken Jockey
+        if (ent instanceof Zombie && ((Zombie) ent).isBaby() && ent.getVehicle() instanceof Chicken) {
+            log(who, loc, 2, text("found a "), new Part("chicken jockey", ChatColor.YELLOW));
+            return;
+        }
+
+        // 4. Spider Jockey
+        if (ent instanceof Skeleton && ent.getVehicle() instanceof Spider) {
+            log(who, loc, 1, text("found a "), new Part("spider jockey", ChatColor.AQUA));
+            return;
+        }
+
+        // 5. Mob mit full Diamant-Rüstung
+        EntityEquipment eq = ent.getEquipment();
+        if (eq != null) {
+            boolean fullDiamond = isType(eq.getHelmet(), Material.DIAMOND_HELMET)
+                    && isType(eq.getChestplate(), Material.DIAMOND_CHESTPLATE)
+                    && isType(eq.getLeggings(), Material.DIAMOND_LEGGINGS)
+                    && isType(eq.getBoots(), Material.DIAMOND_BOOTS);
+            if (fullDiamond) {
+                String mob = pretty(ent.getType().name());
+                log(who, loc, 3, text("encountered a "),
+                        new Part(mob + " in full diamond armor", ChatColor.AQUA));
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onCreeperPower(CreeperPowerEvent e) {
+        if (e.getCause() == CreeperPowerEvent.PowerCause.LIGHTNING) {
+            Location loc = e.getEntity().getLocation();
+            String who = nearestPlayer(loc, 96, "lightning");
+            if (who.equals("lightning")) {
+                log("lightning", loc, 2, text("created a "), new Part("charged creeper", ChatColor.AQUA));
+            } else {
+                log(who, loc, 2, text("witnessed a "), new Part("charged creeper", ChatColor.AQUA));
+            }
+        }
+    }
+
+    private static boolean isType(ItemStack it, Material m) {
+        return it != null && it.getType() == m;
+    }
+
+/** Findet den nächstgelegenen Spieler in derselben Welt innerhalb von maxDist Blöcken */
+    private static String nearestPlayer(Location loc, double maxDist, String fallback) {
+        if (loc == null || loc.getWorld() == null) return fallback;
+        double maxSq = maxDist * maxDist;
+        double bestSq = maxSq;
+        Player best = null;
+        for (Player p : loc.getWorld().getPlayers()) {
+            double dSq = p.getLocation().distanceSquared(loc);
+            if (dSq <= bestSq) {
+                bestSq = dSq;
+                best = p;
+            }
+        }
+        return best != null ? best.getName() : fallback;
     }
 
     // ---- Achievements ----
@@ -126,7 +303,6 @@ public class RareLog extends JavaPlugin implements Listener {
     public void onAchievement(PlayerAchievementAwardedEvent e) {
         Player p = e.getPlayer();
         Achievement a = e.getAchievement();
-        // 1.8 feuert das Event teils mehrfach bzw. ohne erfuellten Vorgaenger
         if (p.hasAchievement(a) || (a.hasParent() && !p.hasAchievement(a.getParent()))) return;
         String title = TITLES.get(a.name());
         if (title == null) title = titleCase(a.name());
@@ -134,8 +310,12 @@ public class RareLog extends JavaPlugin implements Listener {
         part.hover.add(new Part(title, ChatColor.GREEN));
         String desc = DESCRIPTIONS.get(a.name());
         if (desc != null) part.hover.add(new Part(desc, ChatColor.GRAY));
-        log(p.getName(), text("earned "), part);
+        log(p.getName(), p.getLocation(), BIG_ACHIEVEMENTS.contains(a.name()) ? 2 : 1, text("earned "), part);
     }
+
+    private static final Set<String> BIG_ACHIEVEMENTS = new HashSet<>(Arrays.asList(
+            "GET_DIAMONDS", "NETHER_PORTAL", "END_PORTAL", "THE_END", "SPAWN_WITHER", "KILL_WITHER",
+            "FULL_BEACON", "EXPLORE_ALL_BIOMES", "OVERPOWERED", "OVERKILL"));
 
     private static final Map<String, String> TITLES = new HashMap<>();
     static {
@@ -222,15 +402,15 @@ public class RareLog extends JavaPlugin implements Listener {
     }
 
     private static String an(String s) {
+        if (s == null || s.isEmpty()) return s;
         if (s.endsWith("boots") || s.endsWith("leggings")) return s;
-        return ("aeiou".indexOf(s.charAt(0)) >= 0 ? "an " : "a ") + s;
+        return ("aeiou".indexOf(Character.toLowerCase(s.charAt(0))) >= 0 ? "an " : "a ") + s;
     }
 
     private static final String[] DISCS = {"blocks", "chirp", "far", "mall", "mellohi", "stal", "strad", "ward", "11", "wait"};
     private static final String[] SKULLS = {"Skeleton Skull", "Wither Skeleton Skull", "Zombie Head", "Head", "Creeper Head"};
     private static final String[] ROMAN = {"0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"};
 
-    private static String pretty(Material m) { return pretty(m.name()); }
     private static String pretty(String s) { return s.toLowerCase(Locale.ROOT).replace('_', ' '); }
 
     private static String titleCase(String s) {
@@ -246,21 +426,20 @@ public class RareLog extends JavaPlugin implements Listener {
         Material m = it.getType();
         if (m.isRecord()) return "Music Disc";
         if (m == Material.SKULL_ITEM) return SKULLS[Math.max(0, Math.min(it.getDurability(), 4))];
+        if (m == Material.GOLDEN_APPLE && it.getDurability() == 1) return "Enchanted Golden Apple";
         return titleCase(m.name()).replaceFirst("^Wood ", "Wooden ").replaceFirst("^Gold ", "Golden ");
     }
 
-    /** Ein Stueck Nachricht: Text, Farbe, optional Tooltip-Zeilen. */
     private static class Part {
         final String text;
         final ChatColor color;
         boolean italic;
-        boolean tool; // " with " davor setzen
+        boolean tool;
         final List<Part> hover = new ArrayList<>();
         Part(String text, ChatColor color) { this.text = text; this.color = color; }
     }
 
     private static Part text(String s) { return new Part(s, ChatColor.GRAY); }
-
     private static Part item(ItemStack it) { return item(it, enchants(it)); }
 
     private static Part item(ItemStack it, Map<Enchantment, Integer> ench) {
@@ -268,15 +447,19 @@ public class RareLog extends JavaPlugin implements Listener {
         boolean named = meta != null && meta.hasDisplayName();
         String name = named ? ChatColor.stripColor(meta.getDisplayName()) : baseName(it);
         Material m = it.getType();
-        ChatColor color = m.isRecord() ? ChatColor.AQUA
+        boolean notch = m == Material.GOLDEN_APPLE && it.getDurability() == 1;
+        ChatColor color = notch ? ChatColor.GOLD
+                : m.isRecord() ? ChatColor.AQUA
                 : m == Material.ENCHANTED_BOOK ? ChatColor.YELLOW
                 : !ench.isEmpty() ? ChatColor.AQUA : ChatColor.WHITE;
 
-        Part part = new Part("[" + name + "]", color);
+        String label = it.getAmount() > 1 ? "[" + name + " x" + it.getAmount() + "]" : "[" + name + "]";
+        Part part = new Part(label, color);
         part.italic = named;
         Part title = new Part(name, color);
         title.italic = named;
         part.hover.add(title);
+
         if (m.isRecord()) {
             String n = m.name();
             String disc = n.equals("GOLD_RECORD") ? "13" : n.equals("GREEN_RECORD") ? "cat"
@@ -299,7 +482,6 @@ public class RareLog extends JavaPlugin implements Listener {
         return part;
     }
 
-    /** " with [Name]" fuer benannte Werkzeuge, sonst null. */
     private static Part with(ItemStack tool) {
         if (tool == null || !tool.hasItemMeta() || !tool.getItemMeta().hasDisplayName()) return null;
         Part part = item(tool);
@@ -336,7 +518,7 @@ public class RareLog extends JavaPlugin implements Listener {
     }
 
     // ---- Ausgabe ----
-    private void log(String who, Part... message) {
+    private void log(String who, Location at, int tier, Part... message) {
         List<Part> parts = new ArrayList<>();
         for (Part p : message) {
             if (p == null) continue;
@@ -359,6 +541,7 @@ public class RareLog extends JavaPlugin implements Listener {
         o.addProperty("text", plain.toString());
         o.add("parts", partsJson);
         events.add(o);
+
         Calendar midnight = Calendar.getInstance();
         midnight.set(Calendar.HOUR_OF_DAY, 0);
         midnight.set(Calendar.MINUTE, 0);
@@ -382,6 +565,7 @@ public class RareLog extends JavaPlugin implements Listener {
             for (Player pl : Bukkit.getOnlinePlayers()) pl.spigot().sendMessage(msg);
             getLogger().info(who + " " + plain);
         }
+        celebrate(at, tier);
 
         JsonObject root = new JsonObject();
         root.add("events", events);
@@ -396,8 +580,63 @@ public class RareLog extends JavaPlugin implements Listener {
         }
     }
 
+    // ---- Effekte: Tier 1 = Sound, Tier 2 = Sound + 1-2 Raketen, Tier 3 = Boss-Show ----
+    private static final Color[] COLORS = {
+            Color.YELLOW, Color.ORANGE, Color.AQUA, Color.LIME, Color.FUCHSIA, Color.RED, Color.WHITE
+    };
+
+    private void celebrate(Location at, int tier) {
+        if (tier <= 0 || !getConfig().getBoolean("effects.enabled", true)) return;
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+
+        if (getConfig().getBoolean("effects.sound", true)) {
+            for (Player pl : Bukkit.getOnlinePlayers()) {
+                if (tier == 1) {
+                    pl.playSound(pl.getLocation(), Sound.NOTE_PLING, 0.7f, 1.3f + rng.nextFloat() * 0.25f);
+                } else if (tier == 2) {
+                    pl.playSound(pl.getLocation(), Sound.LEVEL_UP, 0.65f, 1.1f);
+                } else {
+                    pl.playSound(pl.getLocation(), Sound.ENDERDRAGON_GROWL, 0.55f, 1.15f);
+                    pl.playSound(pl.getLocation(), Sound.AMBIENCE_THUNDER, 0.45f, 1.0f);
+                }
+            }
+        }
+
+        if (tier < 2 || at == null || at.getWorld() == null || !getConfig().getBoolean("effects.fireworks", true)) return;
+        final Location base = at.clone().add(0.5, 0.6, 0.5);
+        final boolean big = tier >= 3;
+        int shots = big ? 5 : (rng.nextBoolean() ? 2 : 1);
+        for (int i = 0; i < shots; i++) {
+            final boolean largeBurst = big || i == 1;
+            getServer().getScheduler().runTaskLater(this, () -> launch(base, largeBurst), i * 14L);
+        }
+    }
+
+    private void launch(Location base, boolean largeBurst) {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        Location l = base.clone().add(r.nextDouble(-1.2, 1.2), 0.2, r.nextDouble(-1.2, 1.2));
+        Firework fw = base.getWorld().spawn(l, Firework.class);
+        fw.setMetadata("rarelog", new FixedMetadataValue(this, true));
+        fw.setVelocity(new Vector(r.nextDouble(-0.04, 0.04), 0.42, r.nextDouble(-0.04, 0.04)));
+        FireworkMeta fm = fw.getFireworkMeta();
+        fm.addEffect(FireworkEffect.builder()
+                .with(largeBurst ? FireworkEffect.Type.BALL_LARGE : FireworkEffect.Type.STAR)
+                .withColor(COLORS[r.nextInt(COLORS.length)], COLORS[r.nextInt(COLORS.length)])
+                .withFade(Color.WHITE).trail(true).flicker(true).build());
+        fm.setPower(largeBurst ? 2 : 1);
+        fw.setFireworkMeta(fm);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onFireworkDamage(EntityDamageByEntityEvent e) {
+        if (e.getDamager() instanceof Firework && e.getDamager().hasMetadata("rarelog")) e.setCancelled(true);
+    }
+
     private void saveStats() {
-        try { stats.save(statsFile); }
-        catch (IOException ex) { getLogger().warning(ex.toString()); }
+        try {
+            stats.save(statsFile);
+        } catch (IOException ex) {
+            getLogger().warning(ex.toString());
+        }
     }
 }
