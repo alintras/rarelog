@@ -104,6 +104,7 @@ public class RareLog extends JavaPlugin implements Listener {
     }
 
     // ---- Seltener Kisten-Loot ----
+    /*
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChestOpen(InventoryOpenEvent e) {
         if (!(e.getPlayer() instanceof Player)) return;
@@ -158,6 +159,7 @@ public class RareLog extends JavaPlugin implements Listener {
             }
         }
     }
+    */
 
     // ---- Kills & Drops ----
     @EventHandler(priority = EventPriority.MONITOR)
