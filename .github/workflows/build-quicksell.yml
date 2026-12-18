@@ -1,0 +1,26 @@
+name: Build QuickSell
+
+on:
+  push:
+    paths:
+      - 'quicksell/**'
+      - '.github/workflows/build-quicksell.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '8'
+      - name: Build with Maven
+        working-directory: quicksell
+        run: mvn -B package -DskipTests
+      - name: Upload JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: quicksell-1.1
+          path: quicksell/target/quicksell-*.jar
