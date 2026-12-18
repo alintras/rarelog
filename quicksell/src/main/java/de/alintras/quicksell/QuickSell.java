@@ -251,7 +251,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         List<ItemStack> queued = pendingReturns.remove(e.getPlayer().getUniqueId());
         if (queued != null && !queued.isEmpty()) {
             returnItems(e.getPlayer(), queued.toArray(new ItemStack[0]));
-            e.getPlayer().sendMessage(ChatColor.GREEN + "Dir wurden offene Items aus einem vorherigen Verkauf zurueckgegeben.");
+            e.getPlayer().sendMessage(ChatColor.GREEN + "You reveived items back from an earlier transaction.");
             savePendingReturns();
         }
     }
@@ -313,33 +313,33 @@ public class QuickSell extends JavaPlugin implements Listener {
             }
             if (args[0].equalsIgnoreCase("list")) {
                 if (args.length < 2) {
-                    p.sendMessage(ChatColor.YELLOW + "Nutzung: /buy list <preis> (Item in der Hand)");
+                    p.sendMessage(ChatColor.YELLOW + "Usage: /buy list <price> (Item in hand)");
                     return true;
                 }
                 double price;
                 try {
                     price = Double.parseDouble(args[1].replace(',', '.'));
                 } catch (NumberFormatException ex) {
-                    p.sendMessage(ChatColor.RED + "Ungueltiger Preis.");
+                    p.sendMessage(ChatColor.RED + "Invalid price.");
                     return true;
                 }
                 if (!isValidPrice(price)) {
-                    p.sendMessage(ChatColor.RED + "Preis muss zwischen 0 und " + econ.format(MAX_AUCTION_PRICE) + " liegen.");
+                    p.sendMessage(ChatColor.RED + "Price has to be between 0 and " + econ.format(MAX_AUCTION_PRICE));
                     return true;
                 }
                 if (listings.size() >= maxAuctions) {
-                    p.sendMessage(ChatColor.RED + "Der Markt ist aktuell voll.");
+                    p.sendMessage(ChatColor.RED + "Currently the market is full..");
                     return true;
                 }
                 ItemStack hand = p.getItemInHand();
                 if (hand == null || hand.getType() == Material.AIR || hand.getAmount() <= 0) {
-                    p.sendMessage(ChatColor.RED + "Nimm ein Item in die Hand.");
+                    p.sendMessage(ChatColor.RED + "Put an item in your hand");
                     return true;
                 }
                 listings.add(new AuctionListing(UUID.randomUUID(), p.getName(), p.getUniqueId(), hand.clone(), price));
                 p.setItemInHand(null);
                 saveAuctions();
-                p.sendMessage(ChatColor.GREEN + "Auktion eingestellt fuer " + ChatColor.GOLD + econ.format(price));
+                p.sendMessage(ChatColor.GREEN + "Created an auction for " + ChatColor.GOLD + econ.format(price));
                 return true;
             }
 
@@ -352,7 +352,7 @@ public class QuickSell extends JavaPlugin implements Listener {
     private void openConfirmGui(Player p, List<ItemStack> sellable, List<ItemStack> overflow) {
         if (!overflow.isEmpty()) {
             returnItems(p, overflow.toArray(new ItemStack[0]));
-            p.sendMessage(ChatColor.YELLOW + "Zu viele Stacks – ueberschuessige Items wurden zurueckgegeben.");
+            p.sendMessage(ChatColor.YELLOW + "Too many stacks. Some items have been returned");
         }
 
         int rows = Math.max(2, Math.min(6, ((sellable.size() + 8) / 9) + 1));
@@ -410,7 +410,7 @@ public class QuickSell extends JavaPlugin implements Listener {
 
     private void openMarket(Player p) {
         if (listings.isEmpty()) {
-            p.sendMessage(ChatColor.GRAY + "Aktuell sind keine Auktionen aktiv. Nutze /buy list <preis>.");
+            p.sendMessage(ChatColor.GRAY + "Currently there are no active auctions. Use /buy list <price>.");
             return;
         }
         int visible = Math.min(listings.size(), 54);
@@ -444,7 +444,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         }
 
         if (matched.isEmpty()) {
-            p.sendMessage(ChatColor.RED + "Keine Auktion fuer \"" + query + "\" gefunden.");
+            p.sendMessage(ChatColor.RED + "Nobody is selling \"" + query + "\" right now.");
             return;
         }
 
@@ -463,9 +463,9 @@ public class QuickSell extends JavaPlugin implements Listener {
         ItemMeta meta = view.getItemMeta();
         if (meta != null) {
             List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
-            lore.add(ChatColor.GRAY + "Verkaeufer: " + ChatColor.WHITE + l.seller);
-            lore.add(ChatColor.GOLD + "Preis: " + econ.format(l.price));
-            lore.add(ChatColor.YELLOW + "Klick zum Kaufen");
+            lore.add(ChatColor.GRAY + "By: " + ChatColor.WHITE + l.seller);
+            lore.add(ChatColor.GOLD + "Price: " + econ.format(l.price));
+            lore.add(ChatColor.YELLOW + "Click to buy");
             meta.setLore(lore);
             view.setItemMeta(meta);
         }
@@ -475,23 +475,23 @@ public class QuickSell extends JavaPlugin implements Listener {
     private void executeAuctionPurchase(Player buyer, UUID listingId, Runnable reopenCallback) {
         int idx = findListingIndex(listingId);
         if (idx < 0) {
-            buyer.sendMessage(ChatColor.RED + "Dieses Angebot ist nicht mehr verfuegbar.");
+            buyer.sendMessage(ChatColor.RED + "This order is not available anymore.");
             reopenCallback.run();
             return;
         }
         AuctionListing l = listings.get(idx);
         if (l.sellerUuid != null && l.sellerUuid.equals(buyer.getUniqueId())) {
-            buyer.sendMessage(ChatColor.RED + "Du kannst deine eigene Auktion nicht kaufen.");
+            buyer.sendMessage(ChatColor.RED + "Can't buy your own item.");
             return;
         }
         if (!econ.has(buyer, l.price)) {
-            buyer.sendMessage(ChatColor.RED + "Zu wenig Geld. Benoetigt: " + econ.format(l.price));
+            buyer.sendMessage(ChatColor.RED + "Not enough money. Needed: " + econ.format(l.price));
             return;
         }
 
         EconomyResponse withdraw = econ.withdrawPlayer(buyer, l.price);
         if (!withdraw.transactionSuccess()) {
-            buyer.sendMessage(ChatColor.RED + "Zahlung fehlgeschlagen: " + withdraw.errorMessage);
+            buyer.sendMessage(ChatColor.RED + "Payment failed: " + withdraw.errorMessage);
             return;
         }
 
@@ -501,7 +501,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         EconomyResponse deposit = econ.depositPlayer(seller, l.price);
         if (!deposit.transactionSuccess()) {
             econ.depositPlayer(buyer, l.price);
-            buyer.sendMessage(ChatColor.RED + "Gutschrift an Verkaeufer fehlgeschlagen – Kauf abgebrochen.");
+            buyer.sendMessage(ChatColor.RED + "Payment to seller failed. Buy aborted.");
             return;
         }
 
@@ -510,8 +510,8 @@ public class QuickSell extends JavaPlugin implements Listener {
 
         returnItems(buyer, new ItemStack[]{l.item.clone()});
         buyer.playSound(buyer.getLocation(), Sound.ORB_PICKUP, 1.0f, 1.3f);
-        buyer.sendMessage(ChatColor.GREEN + "Auktion gekauft von " + ChatColor.WHITE + l.seller
-                + ChatColor.GREEN + " fuer " + ChatColor.GOLD + econ.format(l.price));
+        buyer.sendMessage(ChatColor.GREEN + "Bought auction from " + ChatColor.WHITE + l.seller
+                + ChatColor.GREEN + " for " + ChatColor.GOLD + econ.format(l.price));
         reopenCallback.run();
     }
 
@@ -575,10 +575,10 @@ public class QuickSell extends JavaPlugin implements Listener {
                     if (deposit.transactionSuccess()) {
                         if (!returned.isEmpty()) returnItems(p, returned.toArray(new ItemStack[0]));
                         p.playSound(p.getLocation(), Sound.ORB_PICKUP, 1.0f, 1.2f);
-                        p.sendMessage(ChatColor.GREEN + "Verkauft: " + soldCount + "x fuer " + ChatColor.GOLD + econ.format(total));
+                        p.sendMessage(ChatColor.GREEN + "Sold: " + soldCount + "items for " + ChatColor.GOLD + econ.format(total));
                     } else {
                         returnItems(p, pending.items.toArray(new ItemStack[0]));
-                        p.sendMessage(ChatColor.RED + "Auszahlung fehlgeschlagen – Items zurueck.");
+                        p.sendMessage(ChatColor.RED + "Payment failed. Items returned.");
                     }
                 } else if (!returned.isEmpty()) {
                     returnItems(p, returned.toArray(new ItemStack[0]));
@@ -588,7 +588,7 @@ public class QuickSell extends JavaPlugin implements Listener {
                 confirmedSells.add(p.getUniqueId());
                 p.closeInventory();
                 returnItems(p, pending.items.toArray(new ItemStack[0]));
-                p.sendMessage(ChatColor.GRAY + "Verkauf abgebrochen – Items zurueck.");
+                p.sendMessage(ChatColor.GRAY + "Selling aborted. Items returned.");
             }
         } else if (holder instanceof MarketHolder) {
             e.setCancelled(true);
@@ -638,7 +638,7 @@ public class QuickSell extends JavaPlugin implements Listener {
             PendingConfirm pending = pendingConfirms.remove(p.getUniqueId());
             if (pending != null) {
                 returnItems(p, pending.items.toArray(new ItemStack[0]));
-                p.sendMessage(ChatColor.GRAY + "Bestaetigung geschlossen – Items zurueck.");
+                p.sendMessage(ChatColor.GRAY + "Confirmation closed. Items returned.");
             }
         }
     }
