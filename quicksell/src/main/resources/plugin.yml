@@ -1,0 +1,12 @@
+name: QuickSell
+version: 1.1
+main: de.alintras.quicksell.QuickSell
+depend: [Vault]
+softdepend: [Essentials]
+commands:
+  sell:
+    description: Oeffnet das Verkaufsfenster mit Bestaetigung
+    usage: /sell
+  buy:
+    description: Oeffnet die Auktion oder sucht nach Auktionen
+    usage: /buy [suchbegriff | list <preis>]

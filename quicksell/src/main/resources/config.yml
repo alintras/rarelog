@@ -1,0 +1,10 @@
+gui:
+  title: "&8Sell Items"
+  confirm-title: "&8Confirm Sell"
+  market-title: "&8Auction Market"
+  rows: 3
+
+rules:
+  sell-renamed: false
+  sell-enchanted: false
+  max-auctions: 27
