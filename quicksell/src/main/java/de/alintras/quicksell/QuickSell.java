@@ -16,6 +16,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -30,11 +32,15 @@ import java.util.*;
 
 public class QuickSell extends JavaPlugin implements Listener {
 
+    private static final double MAX_AUCTION_PRICE = 1_000_000_000.0;
+    private static final double MAX_SELL_PAYOUT = 1_000_000_000.0;
+
     private Economy econ;
     private final Map<String, Double> worthMap = new HashMap<>();
     private final List<AuctionListing> listings = new ArrayList<>();
     private final Set<UUID> confirmedSells = new HashSet<>();
     private final Map<UUID, PendingConfirm> pendingConfirms = new HashMap<>();
+    private final Map<UUID, List<ItemStack>> pendingReturns = new HashMap<>();
 
     private boolean sellRenamed = false;
     private boolean sellEnchanted = false;
@@ -44,6 +50,7 @@ public class QuickSell extends JavaPlugin implements Listener {
     private String marketTitle = "§8Auction Market";
     private int guiSize = 27;
     private File auctionsFile;
+    private File pendingReturnsFile;
 
     @Override
     public void onEnable() {
@@ -53,23 +60,33 @@ public class QuickSell extends JavaPlugin implements Listener {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
+        auctionsFile = new File(getDataFolder(), "auctions.yml");
+        pendingReturnsFile = new File(getDataFolder(), "pending-returns.yml");
+
         loadSettings();
         loadWorth();
         loadAuctions();
+        loadPendingReturns();
+
         getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("QuickSell v1.1 aktiviert (" + worthMap.size() + " Preise, " + listings.size() + " Auktionen).");
+        getLogger().info("QuickSell v1.2 aktiviert (" + worthMap.size() + " Preise, " + listings.size() + " Auktionen).");
     }
 
     @Override
     public void onDisable() {
         saveAuctions();
+
         for (PendingConfirm pending : pendingConfirms.values()) {
             Player p = Bukkit.getPlayer(pending.playerId);
+            ItemStack[] arr = pending.items.toArray(new ItemStack[0]);
             if (p != null && p.isOnline()) {
-                returnItems(p, pending.items.toArray(new ItemStack[0]));
+                returnItems(p, arr);
+            } else {
+                queueOfflineReturns(pending.playerId, pending.items);
             }
         }
         pendingConfirms.clear();
+        savePendingReturns();
     }
 
     private boolean setupEconomy() {
@@ -113,52 +130,62 @@ public class QuickSell extends JavaPlugin implements Listener {
                 if (sub == null) continue;
                 for (String dataKey : sub.getKeys(false)) {
                     double price = sub.getDouble(dataKey, -1.0);
-                    if (price > 0) {
+                    if (isValidPrice(price)) {
                         worthMap.put(normalizeKey(key) + ":" + dataKey, price);
                     }
                 }
             } else {
                 double price = section.getDouble(key, -1.0);
-                if (price > 0) {
+                if (isValidPrice(price)) {
                     worthMap.put(normalizeKey(key), price);
                 }
             }
         }
     }
 
+    private boolean isValidPrice(double price) {
+        return !Double.isNaN(price) && !Double.isInfinite(price) && price > 0.0 && price <= MAX_AUCTION_PRICE;
+    }
+
     private void loadAuctions() {
         listings.clear();
-        auctionsFile = new File(getDataFolder(), "auctions.yml");
         if (!auctionsFile.exists()) return;
         YamlConfiguration yml = YamlConfiguration.loadConfiguration(auctionsFile);
-        List<Map<?, ?>> list = yml.getMapList("listings");
+        List> list = yml.getMapList("listings");
         for (Map<?, ?> raw : list) {
+            Object idObj = raw.get("id");
             Object sellerObj = raw.get("seller");
             Object sellerUuidObj = raw.get("sellerUuid");
             Object priceObj = raw.get("price");
             Object itemObj = raw.get("item");
-            if (sellerObj instanceof String && priceObj instanceof Number && itemObj instanceof ItemStack) {
-                UUID sellerUuid = null;
-                if (sellerUuidObj instanceof String) {
-                    try {
-                        sellerUuid = UUID.fromString((String) sellerUuidObj);
-                    } catch (IllegalArgumentException ignored) {
-                    }
-                }
-                double price = ((Number) priceObj).doubleValue();
-                if (price > 0) {
-                    listings.add(new AuctionListing((String) sellerObj, sellerUuid, (ItemStack) itemObj, price));
-                }
+            if (!(sellerObj instanceof String) || !(priceObj instanceof Number) || !(itemObj instanceof ItemStack)) {
+                continue;
             }
+            ItemStack item = (ItemStack) itemObj;
+            if (item.getType() == Material.AIR || item.getAmount() <= 0) continue;
+
+            double price = ((Number) priceObj).doubleValue();
+            if (!isValidPrice(price)) continue;
+
+            UUID listingId = UUID.randomUUID();
+            if (idObj instanceof String) {
+                try { listingId = UUID.fromString((String) idObj); } catch (IllegalArgumentException ignored) {}
+            }
+            UUID sellerUuid = null;
+            if (sellerUuidObj instanceof String) {
+                try { sellerUuid = UUID.fromString((String) sellerUuidObj); } catch (IllegalArgumentException ignored) {}
+            }
+            listings.add(new AuctionListing(listingId, (String) sellerObj, sellerUuid, item.clone(), price));
         }
     }
 
     private void saveAuctions() {
         if (auctionsFile == null) return;
         YamlConfiguration yml = new YamlConfiguration();
-        List<Map<String, Object>> out = new ArrayList<>();
+        List> out = new ArrayList<>();
         for (AuctionListing l : listings) {
             Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", l.id.toString());
             m.put("seller", l.seller);
             if (l.sellerUuid != null) m.put("sellerUuid", l.sellerUuid.toString());
             m.put("price", l.price);
@@ -170,6 +197,62 @@ public class QuickSell extends JavaPlugin implements Listener {
             yml.save(auctionsFile);
         } catch (IOException ex) {
             getLogger().warning("Konnte auctions.yml nicht speichern: " + ex.getMessage());
+        }
+    }
+
+    private void queueOfflineReturns(UUID playerId, List<ItemStack> items) {
+        if (items == null || items.isEmpty()) return;
+        List<ItemStack> bucket = pendingReturns.computeIfAbsent(playerId, k -> new ArrayList<>());
+        for (ItemStack it : items) {
+            if (it != null && it.getType() != Material.AIR && it.getAmount() > 0) {
+                bucket.add(it.clone());
+            }
+        }
+    }
+
+    private void loadPendingReturns() {
+        pendingReturns.clear();
+        if (pendingReturnsFile == null || !pendingReturnsFile.exists()) return;
+        YamlConfiguration yml = YamlConfiguration.loadConfiguration(pendingReturnsFile);
+        for (String key : yml.getKeys(false)) {
+            try {
+                UUID uuid = UUID.fromString(key);
+                List<?> rawList = yml.getList(key);
+                if (rawList == null) continue;
+                List<ItemStack> items = new ArrayList<>();
+                for (Object o : rawList) {
+                    if (o instanceof ItemStack) {
+                        ItemStack it = (ItemStack) o;
+                        if (it.getType() != Material.AIR && it.getAmount() > 0) items.add(it.clone());
+                    }
+                }
+                if (!items.isEmpty()) pendingReturns.put(uuid, items);
+            } catch (IllegalArgumentException ignored) {}
+        }
+    }
+
+    private void savePendingReturns() {
+        if (pendingReturnsFile == null) return;
+        YamlConfiguration yml = new YamlConfiguration();
+        for (Map.Entry<UUID, List<ItemStack>> e : pendingReturns.entrySet()) {
+            if (!e.getValue().isEmpty()) {
+                yml.set(e.getKey().toString(), e.getValue());
+            }
+        }
+        try {
+            yml.save(pendingReturnsFile);
+        } catch (IOException ex) {
+            getLogger().warning("Konnte pending-returns.yml nicht speichern: " + ex.getMessage());
+        }
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent e) {
+        List<ItemStack> queued = pendingReturns.remove(e.getPlayer().getUniqueId());
+        if (queued != null && !queued.isEmpty()) {
+            returnItems(e.getPlayer(), queued.toArray(new ItemStack[0]));
+            e.getPlayer().sendMessage(ChatColor.GREEN + "Dir wurden offene Items aus einem vorherigen Verkauf zurueckgegeben.");
+            savePendingReturns();
         }
     }
 
@@ -215,11 +298,11 @@ public class QuickSell extends JavaPlugin implements Listener {
             if (args.length == 1 && args[0].equalsIgnoreCase("reload") && p.hasPermission("quicksell.admin")) {
                 loadSettings();
                 loadWorth();
-                p.sendMessage(ChatColor.GREEN + "QuickSell neu geladen (" + worthMap.size() + " Preise).");
+                loadAuctions();
+                p.sendMessage(ChatColor.GREEN + "QuickSell neu geladen (" + worthMap.size() + " Preise, " + listings.size() + " Auktionen).");
                 return true;
             }
-            Inventory inv = Bukkit.createInventory(new SellHolder(), guiSize, guiTitle);
-            p.openInventory(inv);
+            p.openInventory(Bukkit.createInventory(new SellHolder(), guiSize, guiTitle));
             return true;
         }
 
@@ -240,8 +323,8 @@ public class QuickSell extends JavaPlugin implements Listener {
                     p.sendMessage(ChatColor.RED + "Ungueltiger Preis.");
                     return true;
                 }
-                if (Double.isNaN(price) || Double.isInfinite(price) || price <= 0.0) {
-                    p.sendMessage(ChatColor.RED + "Preis muss groesser als 0 sein.");
+                if (!isValidPrice(price)) {
+                    p.sendMessage(ChatColor.RED + "Preis muss zwischen 0 und " + econ.format(MAX_AUCTION_PRICE) + " liegen.");
                     return true;
                 }
                 if (listings.size() >= maxAuctions) {
@@ -253,21 +336,20 @@ public class QuickSell extends JavaPlugin implements Listener {
                     p.sendMessage(ChatColor.RED + "Nimm ein Item in die Hand.");
                     return true;
                 }
-                listings.add(new AuctionListing(p.getName(), p.getUniqueId(), hand.clone(), price));
+                listings.add(new AuctionListing(UUID.randomUUID(), p.getName(), p.getUniqueId(), hand.clone(), price));
                 p.setItemInHand(null);
                 saveAuctions();
                 p.sendMessage(ChatColor.GREEN + "Auktion eingestellt fuer " + ChatColor.GOLD + econ.format(price));
                 return true;
             }
 
-            String query = String.join(" ", args);
-            openAuctionSearchGui(p, query);
+            openAuctionSearchGui(p, String.join(" ", args));
             return true;
         }
         return false;
     }
 
-    private void openConfirmGui(Player p, List<ItemStack> sellable, List<ItemStack> overflow, double total, int soldCount) {
+    private void openConfirmGui(Player p, List<ItemStack> sellable, List<ItemStack> overflow) {
         if (!overflow.isEmpty()) {
             returnItems(p, overflow.toArray(new ItemStack[0]));
             p.sendMessage(ChatColor.YELLOW + "Zu viele Stacks – ueberschuessige Items wurden zurueckgegeben.");
@@ -283,7 +365,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         List<ItemStack> extra = new ArrayList<>();
 
         for (ItemStack it : sellable) {
-            if (shown.size() < itemCapacity) {
+            if (shown.size() < itemCapacity && shownTotal + (getUnitPrice(it) * it.getAmount()) <= MAX_SELL_PAYOUT) {
                 shown.add(it);
                 shownTotal += getUnitPrice(it) * it.getAmount();
                 shownCount += it.getAmount();
@@ -322,7 +404,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         inv.setItem(size - 6, confirm);
         inv.setItem(size - 4, cancel);
 
-        pendingConfirms.put(p.getUniqueId(), new PendingConfirm(p.getUniqueId(), shown, shownTotal, shownCount));
+        pendingConfirms.put(p.getUniqueId(), new PendingConfirm(p.getUniqueId(), shown));
         p.openInventory(inv);
     }
 
@@ -333,42 +415,45 @@ public class QuickSell extends JavaPlugin implements Listener {
         }
         int visible = Math.min(listings.size(), 54);
         int rows = Math.max(1, Math.min(6, (visible + 8) / 9));
-        Inventory inv = Bukkit.createInventory(new MarketHolder(), rows * 9, marketTitle);
+        List<UUID> ids = new ArrayList<>(visible);
+        Inventory inv = Bukkit.createInventory(new MarketHolder(ids), rows * 9, marketTitle);
 
         for (int i = 0; i < visible; i++) {
-            inv.setItem(i, buildListingView(listings.get(i)));
+            AuctionListing l = listings.get(i);
+            ids.add(l.id);
+            inv.setItem(i, buildListingView(l));
         }
         p.openInventory(inv);
     }
 
     private void openAuctionSearchGui(Player p, String query) {
         String needle = normalizeKey(query);
-        List<Integer> matchedIndices = new ArrayList<>();
+        List<UUID> matchedIds = new ArrayList<>();
+        List<AuctionListing> matched = new ArrayList<>();
 
-        for (int i = 0; i < listings.size(); i++) {
-            AuctionListing l = listings.get(i);
+        for (AuctionListing l : listings) {
             String matNorm = normalizeKey(l.item.getType().name());
             String displayNorm = (l.item.hasItemMeta() && l.item.getItemMeta().hasDisplayName())
                     ? normalizeKey(ChatColor.stripColor(l.item.getItemMeta().getDisplayName()))
                     : "";
             if (matNorm.contains(needle) || displayNorm.contains(needle)) {
-                matchedIndices.add(i);
-                if (matchedIndices.size() >= 54) break;
+                matchedIds.add(l.id);
+                matched.add(l);
+                if (matched.size() >= 54) break;
             }
         }
 
-        if (matchedIndices.isEmpty()) {
+        if (matched.isEmpty()) {
             p.sendMessage(ChatColor.RED + "Keine Auktion fuer \"" + query + "\" gefunden.");
             return;
         }
 
-        int rows = Math.max(1, Math.min(6, (matchedIndices.size() + 8) / 9));
+        int rows = Math.max(1, Math.min(6, (matched.size() + 8) / 9));
         String title = truncateTitle(ChatColor.DARK_GRAY + "Auktion: " + query);
-        Inventory inv = Bukkit.createInventory(new AuctionSearchHolder(matchedIndices), rows * 9, title);
+        Inventory inv = Bukkit.createInventory(new AuctionSearchHolder(matchedIds), rows * 9, title);
 
-        for (int slot = 0; slot < matchedIndices.size(); slot++) {
-            AuctionListing l = listings.get(matchedIndices.get(slot));
-            inv.setItem(slot, buildListingView(l));
+        for (int slot = 0; slot < matched.size(); slot++) {
+            inv.setItem(slot, buildListingView(matched.get(slot)));
         }
         p.openInventory(inv);
     }
@@ -387,13 +472,18 @@ public class QuickSell extends JavaPlugin implements Listener {
         return view;
     }
 
-    private void executeAuctionPurchase(Player buyer, int listingIndex, Runnable reopenCallback) {
-        if (listingIndex < 0 || listingIndex >= listings.size()) {
+    private void executeAuctionPurchase(Player buyer, UUID listingId, Runnable reopenCallback) {
+        int idx = findListingIndex(listingId);
+        if (idx < 0) {
             buyer.sendMessage(ChatColor.RED + "Dieses Angebot ist nicht mehr verfuegbar.");
             reopenCallback.run();
             return;
         }
-        AuctionListing l = listings.get(listingIndex);
+        AuctionListing l = listings.get(idx);
+        if (l.sellerUuid != null && l.sellerUuid.equals(buyer.getUniqueId())) {
+            buyer.sendMessage(ChatColor.RED + "Du kannst deine eigene Auktion nicht kaufen.");
+            return;
+        }
         if (!econ.has(buyer, l.price)) {
             buyer.sendMessage(ChatColor.RED + "Zu wenig Geld. Benoetigt: " + econ.format(l.price));
             return;
@@ -405,19 +495,44 @@ public class QuickSell extends JavaPlugin implements Listener {
             return;
         }
 
-        listings.remove(listingIndex);
-        saveAuctions();
-
         OfflinePlayer seller = l.sellerUuid != null
                 ? Bukkit.getOfflinePlayer(l.sellerUuid)
                 : Bukkit.getOfflinePlayer(l.seller);
-        econ.depositPlayer(seller, l.price);
+        EconomyResponse deposit = econ.depositPlayer(seller, l.price);
+        if (!deposit.transactionSuccess()) {
+            econ.depositPlayer(buyer, l.price);
+            buyer.sendMessage(ChatColor.RED + "Gutschrift an Verkaeufer fehlgeschlagen – Kauf abgebrochen.");
+            return;
+        }
+
+        listings.remove(idx);
+        saveAuctions();
 
         returnItems(buyer, new ItemStack[]{l.item.clone()});
         buyer.playSound(buyer.getLocation(), Sound.ORB_PICKUP, 1.0f, 1.3f);
         buyer.sendMessage(ChatColor.GREEN + "Auktion gekauft von " + ChatColor.WHITE + l.seller
                 + ChatColor.GREEN + " fuer " + ChatColor.GOLD + econ.format(l.price));
         reopenCallback.run();
+    }
+
+    private int findListingIndex(UUID id) {
+        for (int i = 0; i < listings.size(); i++) {
+            if (listings.get(i).id.equals(id)) return i;
+        }
+        return -1;
+    }
+
+    @EventHandler
+    public void onInventoryDrag(InventoryDragEvent e) {
+        InventoryHolder holder = e.getView().getTopInventory().getHolder();
+        if (holder instanceof ConfirmHolder || holder instanceof MarketHolder || holder instanceof AuctionSearchHolder) {
+            for (int slot : e.getRawSlots()) {
+                if (slot < e.getView().getTopInventory().getSize()) {
+                    e.setCancelled(true);
+                    return;
+                }
+            }
+        }
     }
 
     @EventHandler
@@ -441,27 +556,32 @@ public class QuickSell extends JavaPlugin implements Listener {
 
                 double total = 0.0;
                 int soldCount = 0;
+                List<ItemStack> sellable = new ArrayList<>();
                 List<ItemStack> returned = new ArrayList<>();
+
                 for (ItemStack it : pending.items) {
                     if (it == null || it.getType() == Material.AIR) continue;
                     double unit = getUnitPrice(it);
-                    if (unit <= 0.0 || isBlockedByMeta(it)) {
+                    if (!isValidPrice(unit) || isBlockedByMeta(it) || total + (unit * it.getAmount()) > MAX_SELL_PAYOUT) {
                         returned.add(it);
                     } else {
                         total += unit * it.getAmount();
                         soldCount += it.getAmount();
+                        sellable.add(it);
                     }
                 }
-                if (!returned.isEmpty()) returnItems(p, returned.toArray(new ItemStack[0]));
                 if (total > 0.0) {
                     EconomyResponse deposit = econ.depositPlayer(p, total);
                     if (deposit.transactionSuccess()) {
+                        if (!returned.isEmpty()) returnItems(p, returned.toArray(new ItemStack[0]));
                         p.playSound(p.getLocation(), Sound.ORB_PICKUP, 1.0f, 1.2f);
                         p.sendMessage(ChatColor.GREEN + "Verkauft: " + soldCount + "x fuer " + ChatColor.GOLD + econ.format(total));
                     } else {
                         returnItems(p, pending.items.toArray(new ItemStack[0]));
                         p.sendMessage(ChatColor.RED + "Auszahlung fehlgeschlagen – Items zurueck.");
                     }
+                } else if (!returned.isEmpty()) {
+                    returnItems(p, returned.toArray(new ItemStack[0]));
                 }
             } else if (raw == size - 4) {
                 pendingConfirms.remove(p.getUniqueId());
@@ -472,16 +592,16 @@ public class QuickSell extends JavaPlugin implements Listener {
             }
         } else if (holder instanceof MarketHolder) {
             e.setCancelled(true);
+            MarketHolder mh = (MarketHolder) holder;
             int slot = e.getRawSlot();
-            if (slot < 0 || slot >= listings.size()) return;
-            executeAuctionPurchase(p, slot, () -> openMarket(p));
+            if (slot < 0 || slot >= mh.listingIds.size()) return;
+            executeAuctionPurchase(p, mh.listingIds.get(slot), () -> openMarket(p));
         } else if (holder instanceof AuctionSearchHolder) {
             e.setCancelled(true);
-            AuctionSearchHolder searchHolder = (AuctionSearchHolder) holder;
+            AuctionSearchHolder sh = (AuctionSearchHolder) holder;
             int slot = e.getRawSlot();
-            if (slot < 0 || slot >= searchHolder.indices.size()) return;
-            int listingIndex = searchHolder.indices.get(slot);
-            executeAuctionPurchase(p, listingIndex, p::closeInventory);
+            if (slot < 0 || slot >= sh.listingIds.size()) return;
+            executeAuctionPurchase(p, sh.listingIds.get(slot), p::closeInventory);
         }
     }
 
@@ -494,18 +614,16 @@ public class QuickSell extends JavaPlugin implements Listener {
         if (holder instanceof SellHolder) {
             ItemStack[] contents = e.getInventory().getContents();
             double total = 0.0;
-            int soldCount = 0;
             List<ItemStack> sellable = new ArrayList<>();
             List<ItemStack> blocked = new ArrayList<>();
 
             for (ItemStack it : contents) {
                 if (it == null || it.getType() == Material.AIR) continue;
                 double unit = getUnitPrice(it);
-                if (unit <= 0.0 || isBlockedByMeta(it)) {
+                if (!isValidPrice(unit) || isBlockedByMeta(it)) {
                     blocked.add(it.clone());
                 } else {
                     total += unit * it.getAmount();
-                    soldCount += it.getAmount();
                     sellable.add(it.clone());
                 }
             }
@@ -514,12 +632,7 @@ public class QuickSell extends JavaPlugin implements Listener {
                 if (!blocked.isEmpty()) returnItems(p, blocked.toArray(new ItemStack[0]));
                 return;
             }
-
-            final List<ItemStack> toConfirm = sellable;
-            final List<ItemStack> toReturn = blocked;
-            final double finalTotal = total;
-            final int finalCount = soldCount;
-            Bukkit.getScheduler().runTask(this, () -> openConfirmGui(p, toConfirm, toReturn, finalTotal, finalCount));
+            Bukkit.getScheduler().runTask(this, () -> openConfirmGui(p, sellable, blocked));
         } else if (holder instanceof ConfirmHolder) {
             if (confirmedSells.remove(p.getUniqueId())) return;
             PendingConfirm pending = pendingConfirms.remove(p.getUniqueId());
@@ -547,33 +660,31 @@ public class QuickSell extends JavaPlugin implements Listener {
         @Override public Inventory getInventory() { return null; }
     }
     private static class MarketHolder implements InventoryHolder {
+        final List<UUID> listingIds;
+        MarketHolder(List<UUID> listingIds) { this.listingIds = listingIds; }
         @Override public Inventory getInventory() { return null; }
     }
     private static class AuctionSearchHolder implements InventoryHolder {
-        final List<Integer> indices;
-        AuctionSearchHolder(List<Integer> indices) {
-            this.indices = indices;
-        }
+        final List<UUID> listingIds;
+        AuctionSearchHolder(List<UUID> listingIds) { this.listingIds = listingIds; }
         @Override public Inventory getInventory() { return null; }
     }
     private static class PendingConfirm {
         final UUID playerId;
         final List<ItemStack> items;
-        final double total;
-        final int count;
-        PendingConfirm(UUID playerId, List<ItemStack> items, double total, int count) {
+        PendingConfirm(UUID playerId, List<ItemStack> items) {
             this.playerId = playerId;
             this.items = items;
-            this.total = total;
-            this.count = count;
         }
     }
     private static class AuctionListing {
+        final UUID id;
         final String seller;
         final UUID sellerUuid;
         final ItemStack item;
         final double price;
-        AuctionListing(String seller, UUID sellerUuid, ItemStack item, double price) {
+        AuctionListing(UUID id, String seller, UUID sellerUuid, ItemStack item, double price) {
+            this.id = id;
             this.seller = seller;
             this.sellerUuid = sellerUuid;
             this.item = item;
