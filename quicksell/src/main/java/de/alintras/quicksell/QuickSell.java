@@ -66,7 +66,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         for (PendingConfirm pending : pendingConfirms.values()) {
             Player p = Bukkit.getPlayer(pending.playerId);
             if (p != null && p.isOnline()) {
-                returnItems(p, pending.items);
+                returnItems(p, pending.items.toArray(new ItemStack[0]));
             }
         }
         pendingConfirms.clear();
@@ -131,7 +131,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         auctionsFile = new File(getDataFolder(), "auctions.yml");
         if (!auctionsFile.exists()) return;
         YamlConfiguration yml = YamlConfiguration.loadConfiguration(auctionsFile);
-        List> list = yml.getMapList("listings");
+        List<Map<?, ?>> list = yml.getMapList("listings");
         for (Map<?, ?> raw : list) {
             Object sellerObj = raw.get("seller");
             Object sellerUuidObj = raw.get("sellerUuid");
@@ -156,7 +156,7 @@ public class QuickSell extends JavaPlugin implements Listener {
     private void saveAuctions() {
         if (auctionsFile == null) return;
         YamlConfiguration yml = new YamlConfiguration();
-        List> out = new ArrayList<>();
+        List<Map<String, Object>> out = new ArrayList<>();
         for (AuctionListing l : listings) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("seller", l.seller);
