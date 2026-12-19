@@ -1,10 +1,14 @@
 gui:
-  title: "&8Sell Items"
+  title: "&8Sell Items to Server"
   confirm-title: "&8Confirm Sell"
-  market-title: "&8Auction Market"
+  market-title: "&8Auction"
   rows: 3
+
+market:
+  rows: 5
+  pages: 3
 
 rules:
   sell-renamed: false
   sell-enchanted: false
-  max-auctions: 27
+  max-auctions: 108
