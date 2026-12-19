@@ -5,9 +5,9 @@ depend: [Vault]
 softdepend: [Essentials]
 commands:
   sell:
-    description: Oeffnet das Verkaufsfenster mit Bestaetigung
-    usage: /sell
+    description: Open the sell GUI or reload QuickSell
+    usage: /sell [reload]
   buy:
     aliases: [ah]
-    description: Oeffnet die Auktion oder sucht nach Auktionen
-    usage: /buy [suchbegriff | list <preis>]
+    description: Open the auction market, list an item, or search listings
+    usage: /buy [list <price>|<search>]

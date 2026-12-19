@@ -506,14 +506,16 @@ public class QuickSell extends JavaPlugin implements Listener {
         p.openInventory(inv);
     }
 
-    private ItemStack buildListingView(p, AuctionListing l) {
+    private ItemStack buildListingView(Player viewer, AuctionListing l) {
         ItemStack view = l.item.clone();
         ItemMeta meta = view.getItemMeta();
         if (meta != null) {
             List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
+            boolean isOwn = (l.sellerUuid != null && l.sellerUuid.equals(viewer.getUniqueId()))
+                    || (l.sellerUuid == null && l.seller.equalsIgnoreCase(viewer.getName()));
             lore.add(ChatColor.GRAY + "By: " + ChatColor.WHITE + l.seller);
             lore.add(ChatColor.GOLD + "Price: " + econ.format(l.price));
-            lore.add(ChatColor.YELLOW + "Click to buy or reclaim");
+            lore.add(ChatColor.YELLOW + (isOwn ? "Click to reclaim" : "Click to buy"));
             meta.setLore(lore);
             view.setItemMeta(meta);
         }
