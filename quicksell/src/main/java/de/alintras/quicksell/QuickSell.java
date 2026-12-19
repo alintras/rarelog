@@ -450,7 +450,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         for (int i = start; i < end; i++) {
             AuctionListing l = listings.get(i);
             ids.add(l.id);
-            inv.setItem(i - start, buildListingView(l));
+            inv.setItem(i - start, buildListingView(p, l));
         }
 
         if (safePage > 0) {
@@ -501,12 +501,12 @@ public class QuickSell extends JavaPlugin implements Listener {
         Inventory inv = Bukkit.createInventory(new AuctionSearchHolder(matchedIds), rows * 9, title);
 
         for (int slot = 0; slot < matched.size(); slot++) {
-            inv.setItem(slot, buildListingView(matched.get(slot)));
+            inv.setItem(slot, buildListingView(p, matched.get(slot)));
         }
         p.openInventory(inv);
     }
 
-    private ItemStack buildListingView(AuctionListing l) {
+    private ItemStack buildListingView(p, AuctionListing l) {
         ItemStack view = l.item.clone();
         ItemMeta meta = view.getItemMeta();
         if (meta != null) {
@@ -528,8 +528,15 @@ public class QuickSell extends JavaPlugin implements Listener {
             return;
         }
         AuctionListing l = listings.get(idx);
-        if (l.sellerUuid != null && l.sellerUuid.equals(buyer.getUniqueId())) {
-            buyer.sendMessage(ChatColor.RED + "Can't buy your own item.");
+        boolean isOwn = (l.sellerUuid != null && l.sellerUuid.equals(buyer.getUniqueId()))
+                || (l.sellerUuid == null && l.seller.equalsIgnoreCase(buyer.getName()));
+        if (isOwn) {
+            listings.remove(idx);
+            saveAuctions();
+            returnItems(buyer, new ItemStack[]{l.item.clone()});
+            buyer.playSound(buyer.getLocation(), Sound.ORB_PICKUP, 1.0f, 0.9f);
+            buyer.sendMessage(ChatColor.GREEN + "Removed your auction listing and returned the item.");
+            reopenCallback.run();
             return;
         }
         if (!econ.has(buyer, l.price)) {

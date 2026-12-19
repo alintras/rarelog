@@ -8,5 +8,6 @@ commands:
     description: Oeffnet das Verkaufsfenster mit Bestaetigung
     usage: /sell
   buy:
+    aliases: [ah]
     description: Oeffnet die Auktion oder sucht nach Auktionen
     usage: /buy [suchbegriff | list <preis>]
