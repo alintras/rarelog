@@ -58,7 +58,7 @@ public class QuickSell extends JavaPlugin implements Listener {
     public void onEnable() {
         saveDefaultConfig();
         if (!setupEconomy()) {
-            getLogger().severe("Vault Economy nicht gefunden! QuickSell wird deaktiviert.");
+            getLogger().severe("Vault Economy not found! QuickSell will be disabled.");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -71,7 +71,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         loadPendingReturns();
 
         getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("QuickSell v1.2 aktiviert (" + worthMap.size() + " Preise, " + listings.size() + " Auktionen).");
+        getLogger().info("QuickSell v1.2 enabled (" + worthMap.size() + " prices, " + listings.size() + " auctions).");
     }
 
     @Override
@@ -124,7 +124,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         worthMap.clear();
         File worthFile = new File(getDataFolder().getParentFile(), "Essentials/worth.yml");
         if (!worthFile.exists()) {
-            getLogger().warning("Essentials/worth.yml nicht gefunden unter: " + worthFile.getPath());
+            getLogger().warning("Essentials/worth.yml not found at: " + worthFile.getPath());
             return;
         }
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(worthFile);
@@ -148,6 +148,20 @@ public class QuickSell extends JavaPlugin implements Listener {
                 }
             }
         }
+    }
+
+    private double parsePriceInput(String raw) {
+        String s = raw.trim().replace(',', '.').toLowerCase(Locale.ROOT);
+        double multiplier = 1.0;
+        if (s.endsWith("k")) {
+            multiplier = 1_000.0;
+            s = s.substring(0, s.length() - 1);
+        } else if (s.endsWith("m")) {
+            multiplier = 1_000_000.0;
+            s = s.substring(0, s.length() - 1);
+        }
+        if (s.isEmpty()) throw new NumberFormatException("Empty price");
+        return Double.parseDouble(s) * multiplier;
     }
 
     private boolean isValidPrice(double price) {
@@ -203,7 +217,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         try {
             yml.save(auctionsFile);
         } catch (IOException ex) {
-            getLogger().warning("Konnte auctions.yml nicht speichern: " + ex.getMessage());
+            getLogger().warning("Could not save auctions.yml: " + ex.getMessage());
         }
     }
 
@@ -249,7 +263,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         try {
             yml.save(pendingReturnsFile);
         } catch (IOException ex) {
-            getLogger().warning("Konnte pending-returns.yml nicht speichern: " + ex.getMessage());
+            getLogger().warning("Could not save pending-returns.yml: " + ex.getMessage());
         }
     }
 
@@ -296,7 +310,7 @@ public class QuickSell extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player)) {
-            sender.sendMessage("Nur fuer Spieler.");
+            sender.sendMessage("Players only.");
             return true;
         }
         Player p = (Player) sender;
@@ -306,7 +320,7 @@ public class QuickSell extends JavaPlugin implements Listener {
                 loadSettings();
                 loadWorth();
                 loadAuctions();
-                p.sendMessage(ChatColor.GREEN + "QuickSell neu geladen (" + worthMap.size() + " Preise, " + listings.size() + " Auktionen).");
+                p.sendMessage(ChatColor.GREEN + "QuickSell reloaded (" + worthMap.size() + " prices, " + listings.size() + " auctions).");
                 return true;
             }
             p.openInventory(Bukkit.createInventory(new SellHolder(), guiSize, guiTitle));
@@ -325,7 +339,7 @@ public class QuickSell extends JavaPlugin implements Listener {
                 }
                 double price;
                 try {
-                    price = Double.parseDouble(args[1].replace(',', '.'));
+                    price = parsePriceInput(args[1]);
                 } catch (NumberFormatException ex) {
                     p.sendMessage(ChatColor.RED + "Invalid price.");
                     return true;
@@ -499,7 +513,7 @@ public class QuickSell extends JavaPlugin implements Listener {
             List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
             lore.add(ChatColor.GRAY + "By: " + ChatColor.WHITE + l.seller);
             lore.add(ChatColor.GOLD + "Price: " + econ.format(l.price));
-            lore.add(ChatColor.YELLOW + "Click to buy");
+            lore.add(ChatColor.YELLOW + "Click to buy or reclaim");
             meta.setLore(lore);
             view.setItemMeta(meta);
         }
