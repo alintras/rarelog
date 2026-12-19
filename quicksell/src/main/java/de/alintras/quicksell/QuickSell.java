@@ -158,7 +158,7 @@ public class QuickSell extends JavaPlugin implements Listener {
         listings.clear();
         if (!auctionsFile.exists()) return;
         YamlConfiguration yml = YamlConfiguration.loadConfiguration(auctionsFile);
-        List> list = yml.getMapList("listings");
+        List<Map<?, ?>> list = yml.getMapList("listings");
         for (Map<?, ?> raw : list) {
             Object idObj = raw.get("id");
             Object sellerObj = raw.get("seller");
@@ -189,7 +189,7 @@ public class QuickSell extends JavaPlugin implements Listener {
     private void saveAuctions() {
         if (auctionsFile == null) return;
         YamlConfiguration yml = new YamlConfiguration();
-        List> out = new ArrayList<>();
+        List<Map<String, Object>> out = new ArrayList<>();
         for (AuctionListing l : listings) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", l.id.toString());
